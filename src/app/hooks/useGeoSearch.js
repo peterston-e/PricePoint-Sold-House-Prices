@@ -1,4 +1,8 @@
 import { useState } from "react";
+import {
+	buildPostcodeCoordsMap,
+	calculateHouseDistance,
+} from "../helpers/distanceHelper";
 
 export default function useGeoSearch() {
 	const [position, setPosition] = useState({
@@ -54,14 +58,16 @@ export default function useGeoSearch() {
 		const postcodeArrayEndpoint = `https://api.postcodes.io/postcodes?lon=${long}&lat=${lat}&radius=200`;
 		const getArray = await fetch(postcodeArrayEndpoint);
 		const pcArray = await getArray.json();
-		const newSurroundingPostcodes = pcArray.result.map((pc) => pc.postcode);
+		const results = Array.isArray(pcArray.result) ? pcArray.result : [];
+		const newSurroundingPostcodes = results.map((pc) => pc.postcode);
+		const postcodeCoords = buildPostcodeCoordsMap(results);
 		setSurroundingPostcodes(newSurroundingPostcodes);
 		console.log("Surrounding postcodes:", newSurroundingPostcodes); // Log the surrounding postcodes.
 
-		return newSurroundingPostcodes;
+		return { postcodes: newSurroundingPostcodes, postcodeCoords };
 	};
 
-	const transformHouseData = (rawData) => {
+	const transformHouseData = (rawData, userPosition, postcodeCoords) => {
 		return rawData.flatMap((postcodeData) =>
 			postcodeData.data.map((house) => ({
 				price: house.price,
@@ -69,12 +75,20 @@ export default function useGeoSearch() {
 				date: house.date, // TODO format this
 				type: house.property_type,
 				tenure: house.duration,
-				distance: "150m", // TODO calculate this dynamically
+				distance: calculateHouseDistance(
+					userPosition,
+					house.postcode,
+					postcodeCoords
+				),
 			}))
 		);
 	};
 
-	const getHouseData = async (surroundingPostcodes) => {
+	const getHouseData = async (
+		surroundingPostcodes,
+		userPosition,
+		postcodeCoords
+	) => {
 		const apiEndpoint = "/api";
 		const response = await fetch(apiEndpoint, {
 			method: "POST",
@@ -88,7 +102,11 @@ export default function useGeoSearch() {
 			throw new Error(`HTTP error! status: ${response.status}`);
 		}
 		const rawHouseData = await response.json();
-		const newHouseData = transformHouseData(rawHouseData);
+		const newHouseData = transformHouseData(
+			rawHouseData,
+			userPosition,
+			postcodeCoords
+		);
 
 		console.log("House data:", newHouseData); // Log the house data.
 		setHouseData(newHouseData);
@@ -108,10 +126,15 @@ export default function useGeoSearch() {
 			const newNearestPostcode = await getNearestPostcode(position);
 			console.log("Postcode in getLocation:", newNearestPostcode); // Log the postcode.
 
-			const newSurroundingPostcodes = await getSurroundingPostcodes(position);
+			const { postcodes: newSurroundingPostcodes, postcodeCoords } =
+				await getSurroundingPostcodes(position);
 			console.log("Postcode radius in getLocation:", newSurroundingPostcodes); // Log the postcode in 200m radius.
 
-			const newHouseData = await getHouseData(newSurroundingPostcodes);
+			const newHouseData = await getHouseData(
+				newSurroundingPostcodes,
+				position,
+				postcodeCoords
+			);
 			console.log("House data in getLocation:", newHouseData); // Log the house data.
 
 			setIsLoading(false);
